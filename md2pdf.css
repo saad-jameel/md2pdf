@@ -1,0 +1,55 @@
+/* Look modelled on the "Markdown PDF" (yzane) extension: VS Code markdown style,
+   thin table rules, grey code box. Tables wrap so they never run off the page. */
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe WPC", "Segoe UI", "Ubuntu", "Droid Sans", "DejaVu Sans", sans-serif;
+  font-size: 14px;
+  line-height: 22px;
+  padding: 0 12px;
+  word-wrap: break-word;
+  color: #222;
+}
+
+h1, h2, h3 { font-weight: normal; }
+h1 { padding-bottom: 0.3em; line-height: 1.2; border-bottom: 1px solid rgba(0, 0, 0, 0.18); }
+h1, h2, h3, h4 { page-break-after: avoid; }
+hr { border: 0; height: 2px; border-bottom: 2px solid rgba(0, 0, 0, 0.18); }
+img { max-width: 100%; }
+a { text-decoration: none; color: #0b57b5; }
+
+blockquote {
+  margin: 0 7px 0 5px;
+  padding: 0 16px 0 10px;
+  border-left: 5px solid rgba(0, 122, 204, 0.5);
+  background: rgba(127, 127, 127, 0.1);
+}
+
+/* ---- code ---- */
+code {
+  font-family: Consolas, Menlo, Monaco, "DejaVu Sans Mono", "Droid Sans Mono", "Courier New", monospace;
+  font-size: 13px;
+  line-height: 19px;
+}
+pre {
+  background-color: #f8f8f8;
+  border: 1px solid #cccccc;
+  border-radius: 3px;
+  padding: 16px;
+  white-space: pre-wrap;        /* long lines wrap instead of being cut off */
+  overflow-wrap: break-word;
+  page-break-inside: auto;
+}
+pre code { background: none; padding: 0; }
+:not(pre) > code { color: #9a6b16; font-size: inherit; }   /* inline code: amber, readable on white */
+
+/* ---- tables: thin rules, wrapped, kept inside the page ---- */
+table { border-collapse: collapse; width: 100%; table-layout: auto; font-size: 12.5px; line-height: 18px; }
+table > thead > tr > th { text-align: left; border-bottom: 1px solid rgba(0, 0, 0, 0.69); }
+th, td { padding: 5px 8px; vertical-align: top; overflow-wrap: break-word; }
+td code, td a, th code, th a { overflow-wrap: anywhere; }   /* only long paths/URLs may break mid-word */
+table > tbody > tr + tr > td { border-top: 1px solid rgba(0, 0, 0, 0.18); }
+tr, img { page-break-inside: avoid; }
+td code, th code { font-size: 12px; }
+
+/* Page break: <div class="page"></div> */
+.page { page-break-after: always; }

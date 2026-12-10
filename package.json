@@ -1,0 +1,16 @@
+{
+  "name": "md2pdf-tools",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Convert Markdown to landscape A4 PDFs (wide tables wrap), from bash or PowerShell.",
+  "dependencies": {
+    "md-to-pdf": "^5.2.4"
+  },
+  "overrides": {
+    "puppeteer": "^23.11.1"
+  },
+  "allowScripts": {
+    "puppeteer@23.11.1": true
+  }
+}

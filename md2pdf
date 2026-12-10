@@ -1,0 +1,129 @@
+#!/usr/bin/env bash
+# md2pdf - convert Markdown files to PDF.
+#   md2pdf                          pick .md files from the current folder, then asked for the output folder
+#   md2pdf a.md b.md                convert these, asked for the output folder
+#   md2pdf a.md --out <folder>      no questions (a Windows path like G:\My Drive\x works too)
+#   --force                         overwrite PDFs that are already newer than their .md
+#   --landscape / --portrait        force orientation (default: landscape only if a table has 6+ columns)
+# At the output-folder prompt: Enter = same as last time, paste a path, or type b to browse.
+set -euo pipefail
+
+SELF="$(readlink -f "${BASH_SOURCE[0]}")"
+DIR="$(dirname "$SELF")"
+CFG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/md2pdf"
+CFG="$CFG_DIR/last_out"
+
+usage() { sed -n '2,8p' "$SELF" | sed 's/^# \{0,1\}//'; }
+is_win() { [[ "$1" =~ ^[A-Za-z]:[\\/] || "$1" == '\\'* ]]; }       # G:\x  or  \\server\x
+pwsh_run() { powershell.exe -NoProfile -STA -Command "$1" | tr -d '\r'; }
+export WSLENV="${WSLENV:+$WSLENV:}MD2PDF_DST:MD2PDF_START:MD2PDF_STAGE/p"
+
+read -r -d '' PS_BROWSE <<'EOF' || true
+Add-Type -AssemblyName System.Windows.Forms
+$d = New-Object System.Windows.Forms.FolderBrowserDialog
+$d.Description = 'Choose the output folder (This PC > G: > My Drive ...)'
+$s = $env:MD2PDF_START
+if ($s -and (Test-Path -LiteralPath $s)) { $d.SelectedPath = $s }
+$f = New-Object System.Windows.Forms.Form -Property @{ TopMost = $true }
+if ($d.ShowDialog($f) -eq 'OK') { [Console]::Out.Write($d.SelectedPath) }
+EOF
+
+read -r -d '' PS_CHECK <<'EOF' || true
+$d = $env:MD2PDF_DST
+if (-not (Test-Path -LiteralPath $d)) {
+  try { New-Item -ItemType Directory -Force -Path $d -ErrorAction Stop | Out-Null } catch { 'ERR'; exit 0 }
+}
+'OK'
+Get-ChildItem -LiteralPath $d -Filter *.pdf | ForEach-Object {
+  $_.Name + "`t" + [int64](($_.LastWriteTimeUtc - [datetime]'1970-01-01').TotalSeconds)
+}
+EOF
+
+read -r -d '' PS_COPY <<'EOF' || true
+Get-ChildItem -LiteralPath $env:MD2PDF_STAGE -Filter *.pdf | ForEach-Object {
+  Copy-Item -LiteralPath $_.FullName -Destination $env:MD2PDF_DST -Force
+  'copied   ' + $_.Name
+}
+EOF
+
+files=(); out=""; flags=(); force=0
+while (($#)); do
+  case "$1" in
+    --out)   out="${2:?--out needs a folder}"; shift 2 ;;
+    --force) flags+=(--force); force=1; shift ;;
+    --landscape) flags+=(--landscape); shift ;;
+    --portrait)  flags+=(--portrait); shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) files+=("$1"); shift ;;
+  esac
+done
+
+# No files given: list .md files here and let the user pick.
+if ((${#files[@]} == 0)); then
+  mapfile -t found < <(find . -maxdepth 1 -type f -name '*.md' -printf '%f\n' | sort)
+  if ((${#found[@]} == 0)); then echo "No .md files in $(pwd)"; exit 1; fi
+  for i in "${!found[@]}"; do printf '%3d) %s\n' "$((i + 1))" "${found[$i]}"; done
+  read -rp "Pick numbers (e.g. 1 3) or 'all': " pick
+  if [[ "$pick" == "all" ]]; then
+    files=("${found[@]}")
+  else
+    for n in $pick; do
+      [[ "$n" =~ ^[0-9]+$ ]] && ((n >= 1 && n <= ${#found[@]})) || { echo "Bad choice: $n"; exit 1; }
+      files+=("${found[$((n - 1))]}")
+    done
+  fi
+  ((${#files[@]})) || { echo "Nothing picked."; exit 1; }
+fi
+
+# No --out given: ask. Enter = last folder, paste a path, or b = browse.
+if [[ -z "$out" ]]; then
+  last="$(cat "$CFG" 2>/dev/null || true)"
+  read -rp "Output folder${last:+ [$last]} (paste a path, b = browse${last:+, Enter = same}): " out
+  out="${out%\"}"; out="${out#\"}"
+  if [[ "${out,,}" == "b" ]]; then
+    out="$(MD2PDF_START="$last" pwsh_run "$PS_BROWSE")"
+    [[ -n "$out" ]] || { echo "Cancelled."; exit 1; }
+  fi
+  out="${out:-$last}"
+  [[ -n "$out" ]] || { echo "No output folder."; exit 1; }
+fi
+out="${out%\"}"; out="${out#\"}"                       # strip quotes from "Copy as path"
+
+mkdir -p "$CFG_DIR" && printf '%s\n' "$out" > "$CFG"
+
+# Linux folder: convert straight into it.
+if ! is_win "$out"; then
+  exec node "$DIR/md2pdf.mjs" "${flags[@]}" --out "$out" "${files[@]}"
+fi
+
+# Windows folder (e.g. Google Drive G:\...): convert in a temp folder, let Windows do the copy.
+# WSL does not need the drive mounted.
+export MD2PDF_DST="$out"
+listing="$(pwsh_run "$PS_CHECK")"
+if [[ "$(head -n1 <<<"$listing")" != "OK" ]]; then
+  echo "Cannot reach: $out" >&2
+  echo "If it is on Google Drive, start Google Drive for desktop and check the drive letter, then retry." >&2
+  exit 1
+fi
+
+declare -A dest_time=()
+while IFS=$'\t' read -r n t; do [[ -n "${n:-}" && -n "${t:-}" ]] && dest_time["$n"]="$t"; done < <(tail -n +2 <<<"$listing")
+
+todo=()
+for f in "${files[@]}"; do
+  pdf="$(basename "${f%.[mM][dD]}").pdf"
+  if ((force == 0)) && [[ -f "$f" && -n "${dest_time[$pdf]:-}" ]] && ((dest_time[$pdf] >= $(stat -c %Y "$f"))); then
+    echo "skip     $pdf  (already in the folder and newer than the .md; use --force to overwrite)"
+  else
+    todo+=("$f")
+  fi
+done
+((${#todo[@]})) || { echo "Nothing to convert."; exit 0; }
+
+stage="$(mktemp -d)"; trap 'rm -rf "$stage"' EXIT
+export MD2PDF_STAGE="$stage"
+rc=0
+node "$DIR/md2pdf.mjs" "${flags[@]}" --force --out "$stage" "${todo[@]}" > "$stage/.log" 2>&1 || rc=$?
+while IFS= read -r line; do echo "${line//"$stage"/"$out"}"; done < "$stage/.log"
+pwsh_run "$PS_COPY"
+exit "$rc"
